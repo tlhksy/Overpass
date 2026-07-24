@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overpass Planner — satellite overpass times for a field site</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/satellite.js/5.0.0/satellite.min.js"></script>
+<style>
+:root{
+  --ink:#111418;
+  --paper:#f2efe9;
+  --line:#c9c2b4;
+  --track:#1f6f5c;
+  --sun:#c8641e;
+  --dim:#6b6459;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{
+  background:var(--paper);color:var(--ink);
+  font-family:"IBM Plex Sans","Helvetica Neue",Arial,sans-serif;font-size:15px;line-height:1.5;
+}
+header{border-bottom:2px solid var(--ink);padding:18px 22px 14px;display:flex;flex-wrap:wrap;gap:14px;align-items:baseline}
+h1{margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em}
+header .sub{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;font-size:12.5px;color:var(--dim)}
+.wrap{display:grid;grid-template-columns:minmax(340px,420px) 1fr;gap:0;min-height:calc(100vh - 60px)}
+.panel{padding:18px 20px 40px;border-right:1px solid var(--line);overflow-y:auto}
+#map{min-height:420px;position:sticky;top:0;height:calc(100vh - 60px)}
+fieldset{border:1px solid var(--line);background:#fff;padding:12px 14px;margin:0 0 14px}
+legend{font-size:10.5px;letter-spacing:.15em;text-transform:uppercase;color:var(--dim);padding:0 6px}
+label{display:block;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin-bottom:3px}
+input,select,textarea{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;font-size:13px;
+  border:1px solid var(--line);background:#fff;color:var(--ink);padding:6px 8px;border-radius:0;width:100%}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--track);outline-offset:1px}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+.row>div{flex:1 1 120px}
+button{font-family:inherit;font-size:13px;font-weight:600;background:var(--ink);color:var(--paper);
+  border:none;padding:9px 16px;cursor:pointer}
+button:hover{background:var(--track)}
+button.ghost{background:none;color:var(--ink);border:1px solid var(--ink)}
+button.ghost:hover{background:var(--ink);color:var(--paper)}
+.chk{display:flex;align-items:center;gap:6px;font-size:13px;text-transform:none;letter-spacing:0;color:var(--ink);margin:0 0 4px}
+.chk input{width:auto}
+#status{font-family:"IBM Plex Mono",monospace;font-size:12px;color:var(--dim);margin:10px 0;min-height:2.6em}
+table{border-collapse:collapse;width:100%;font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;font-size:12px;background:#fff}
+th{text-align:left;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);
+  border-bottom:1.5px solid var(--ink);padding:7px 8px;white-space:nowrap;position:sticky;top:0;background:#fff}
+td{border-bottom:1px solid var(--line);padding:6px 8px;white-space:nowrap}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:#faf7f0}
+tbody tr.sel{background:#e8f0ec;box-shadow:inset 3px 0 0 var(--track)}
+.edge{color:var(--sun)}
+.solar{color:var(--sun)}
+.note{font-size:12px;color:var(--dim);max-width:70ch}
+.tablewrap{overflow-x:auto;max-height:60vh;overflow-y:auto;border:1px solid var(--line)}
+details{margin:10px 0}
+summary{cursor:pointer;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+.legendbox{background:#fff;padding:8px 10px;border:1px solid var(--line);font-size:11px;line-height:1.7}
+.sw{display:inline-block;width:20px;height:3px;vertical-align:middle;margin-right:6px}
+@media(max-width:900px){.wrap{grid-template-columns:1fr}#map{height:360px;position:relative}.panel{border-right:none}}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Overpass Planner</h1>
+  <span class="sub">SGP4 propagation · ground track · solar geometry</span>
+</header>
+
+<div class="wrap">
+<div class="panel">
+
+<fieldset>
+  <legend>Site</legend>
+  <p class="note" style="margin:0 0 10px">Click anywhere on the map to set the site, or drag the marker.</p>
+  <div class="row">
+    <div><label>Latitude</label><input id="lat" value="41.7350"></div>
+    <div><label>Longitude</label><input id="lon" value="27.2250"></div>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <div><label>Elevation (m)</label><input id="alt" value="205"></div>
+    <div><label>UTC offset (h)</label><input id="tz" value="3"></div>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <div><label>Start</label><input id="d0" type="date"></div>
+    <div><label>End</label><input id="d1" type="date"></div>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Mission</legend>
+  <div class="row">
+    <div style="flex:1 1 100%"><label>Satellite</label>
+      <select id="mission">
+        <option value="SENTINEL-2|290|optical">Sentinel-2 MSI — 290 km swath</option>
+        <option value="LANDSAT|185|optical">Landsat 8/9 OLI — 185 km swath</option>
+        <option value="SENTINEL-1|250|sar">Sentinel-1 SAR IW — 250 km swath</option>
+        <option value="SENTINEL-3|1270|optical">Sentinel-3 OLCI — 1270 km swath</option>
+        <option value="TERRA|2330|optical">Terra MODIS — 2330 km swath</option>
+        <option value="AQUA|2330|optical">Aqua MODIS — 2330 km swath</option>
+      </select>
+    </div>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <div><label>Min elevation (°)</label><input id="minel" value="20"></div>
+    <div><label>Time step (s)</label><input id="step" value="10"></div>
+  </div>
+  <div id="satlist" class="note" style="margin-top:8px"></div>
+</fieldset>
+
+<fieldset>
+  <legend>Filters</legend>
+  <label class="chk"><input type="checkbox" id="fSwath" checked> Site inside swath only</label>
+  <label class="chk"><input type="checkbox" id="fDay" checked> Daylight only (sun above horizon)</label>
+  <label class="chk"><input type="checkbox" id="fDesc" checked> Descending node only</label>
+</fieldset>
+
+<div class="row">
+  <button id="run">Find overpasses</button>
+  <button class="ghost" id="csv">Download CSV</button>
+  <button class="ghost" id="reload">Reload TLE</button>
+</div>
+<div id="status">Loading orbital elements…</div>
+
+<div class="tablewrap"><table id="out"></table></div>
+
+<details>
+  <summary>Manual TLE (fallback)</summary>
+  <p class="note">Used only if the automatic fetch fails. Paste two- or three-line elements, then press Find overpasses.</p>
+  <textarea id="tle" rows="6" spellcheck="false" placeholder="SENTINEL-2B&#10;1 42063U ...&#10;2 42063 ..."></textarea>
+</details>
+
+<details>
+  <summary>Method</summary>
+  <div class="note">
+    <p>Positions are propagated with SGP4 in the TEME frame, rotated to ECF with GMST and converted to WGS-84 geodetic coordinates. Nadir distance is the great-circle distance between the site and the sub-satellite point. A site counts as inside the swath when that distance is below half the swath width — an approximation that holds for near-nadir optical sensors and only roughly for the side-looking Sentinel-1.</p>
+    <p>Solar position follows the NOAA algorithm. True solar time includes the equation of time and the longitude correction, so it is the number to compare against a mission's nominal local overpass time. That nominal time refers to the descending node at the equator; at mid latitudes the actual overpass runs later, and the table shows by how much.</p>
+    <p>Refraction, polar motion and TLE epoch drift are ignored. SGP4 accuracy decays with epoch age: elements a week old are good to seconds, elements two months old to minutes. Record the epoch line of the elements you used if the result goes into a publication.</p>
+  </div>
+</details>
+
+<div class="legendbox" style="margin-top:14px">
+  <span class="sw" style="background:var(--track)"></span>Ground track of the selected pass<br>
+  <span class="sw" style="background:var(--sun)"></span>Sub-satellite point at closest approach<br>
+  <span class="sw" style="background:#111418"></span>Site
+</div>
+
+</div>
+<div id="map"></div>
+</div>
+
+<script>
+const D2R=Math.PI/180, R2D=180/Math.PI, RE=6371.0088;
+const $=id=>document.getElementById(id);
+
+/* ---------------- defaults ---------------- */
+(function(){
+  const t=new Date(), p=d=>d.toISOString().slice(0,10);
+  $('d0').value=p(t);
+  $('d1').value=p(new Date(t.getTime()+60*864e5));
+})();
+
+/* ---------------- map ---------------- */
+const map=L.map('map').setView([41.735,27.225],11);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+  {maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
+const siteMarker=L.marker([41.735,27.225],{draggable:true}).addTo(map);
+let trackLine=null, nadirDot=null;
+
+function setSite(lat,lon){
+  $('lat').value=lat.toFixed(5); $('lon').value=lon.toFixed(5);
+  siteMarker.setLatLng([lat,lon]);
+  $('status').textContent='Site set to '+lat.toFixed(5)+', '+lon.toFixed(5)+'. Press Find overpasses.';
+}
+map.on('click',e=>setSite(e.latlng.lat,e.latlng.lng));
+siteMarker.on('dragend',e=>{const p=e.target.getLatLng(); setSite(p.lat,p.lng);});
+
+/* ---------------- solar geometry (NOAA) ---------------- */
+function sunGeom(date,lat,lon){
+  const jd=date.getTime()/86400000+2440587.5, T=(jd-2451545)/36525;
+  const L0=((280.46646+T*(36000.76983+T*0.0003032))%360+360)%360;
+  const M=357.52911+T*(35999.05029-0.0001537*T);
+  const e=0.016708634-T*(0.000042037+0.0000001267*T), Mr=M*D2R;
+  const C=Math.sin(Mr)*(1.914602-T*(0.004817+0.000014*T))
+        +Math.sin(2*Mr)*(0.019993-0.000101*T)+Math.sin(3*Mr)*0.000289;
+  const om=125.04-1934.136*T;
+  const lam=(L0+C-0.00569-0.00478*Math.sin(om*D2R))*D2R;
+  const eps0=23+(26+(21.448-T*(46.815+T*(0.00059-T*0.001813)))/60)/60;
+  const eps=(eps0+0.00256*Math.cos(om*D2R))*D2R;
+  const decl=Math.asin(Math.sin(eps)*Math.sin(lam));
+  const y=Math.tan(eps/2)**2, L0r=L0*D2R;
+  const eq=y*Math.sin(2*L0r)-2*e*Math.sin(Mr)+4*e*y*Math.sin(Mr)*Math.cos(2*L0r)
+        -0.5*y*y*Math.sin(4*L0r)-1.25*e*e*Math.sin(2*Mr);
+  const eot=4*eq*R2D;
+  const utcMin=date.getUTCHours()*60+date.getUTCMinutes()+date.getUTCSeconds()/60;
+  const tst=((utcMin+eot+4*lon)%1440+1440)%1440;
+  const ha=(tst/4-180)*D2R, la=lat*D2R;
+  const el=Math.asin(Math.sin(la)*Math.sin(decl)+Math.cos(la)*Math.cos(decl)*Math.cos(ha))*R2D;
+  let az=Math.acos(Math.max(-1,Math.min(1,(Math.sin(decl)-Math.sin(la)*Math.sin(el*D2R))/(Math.cos(la)*Math.cos(el*D2R)))))*R2D;
+  if(ha>0) az=360-az;
+  return {el,az:((az%360)+360)%360,tst};
+}
+function gc(a1,o1,a2,o2){
+  const a=a1*D2R,b=a2*D2R,d=(o2-o1)*D2R;
+  return RE*Math.acos(Math.max(-1,Math.min(1,Math.sin(a)*Math.sin(b)+Math.cos(a)*Math.cos(b)*Math.cos(d))));
+}
+const pad=n=>String(n).padStart(2,'0');
+function fmt(date,tz){
+  const t=new Date(date.getTime()+tz*3600000);
+  return t.getUTCFullYear()+'-'+pad(t.getUTCMonth()+1)+'-'+pad(t.getUTCDate())+' '+
+         pad(t.getUTCHours())+':'+pad(t.getUTCMinutes())+':'+pad(t.getUTCSeconds());
+}
+const hm=m=>pad(Math.floor(m/60))+':'+pad(Math.round(m)%60);
+
+/* ---------------- TLE ---------------- */
+let TLE_RAW='';
+const SOURCES=[
+  'https://celestrak.org/NORAD/elements/gp.php?GROUP=resource&FORMAT=tle',
+  'https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=tle'
+];
+async function loadTLE(){
+  $('status').textContent='Fetching orbital elements from Celestrak…';
+  for(const url of SOURCES){
+    try{
+      const r=await fetch(url,{cache:'no-store'});
+      if(!r.ok) continue;
+      const txt=await r.text();
+      if(txt.length>200){ TLE_RAW=txt; $('status').textContent='Orbital elements loaded. Select a satellite and press Find overpasses.'; showSats(); return true; }
+    }catch(e){}
+  }
+  $('status').textContent='Automatic fetch blocked. Open celestrak.org/NORAD/elements/gp.php?GROUP=resource&FORMAT=tle and paste the text into the manual TLE box below.';
+  return false;
+}
+function parseTLE(txt){
+  const L=txt.split(/\r?\n/).map(s=>s.trim()).filter(Boolean), out=[];
+  for(let i=0;i<L.length;i++){
+    if(L[i].startsWith('1 ')&&L[i+1]&&L[i+1].startsWith('2 ')){
+      const prev=L[i-1];
+      const name=(i>0&&prev&&!prev.startsWith('1 ')&&!prev.startsWith('2 '))?prev:('NORAD '+L[i].slice(2,7));
+      out.push({name,l1:L[i],l2:L[i+1]}); i++;
+    }
+  }
+  return out;
+}
+function epochOf(l1){
+  const yy=+l1.slice(18,20), doy=parseFloat(l1.slice(20,32));
+  const yr=yy<57?2000+yy:1900+yy;
+  return new Date(Date.UTC(yr,0,1)+(doy-1)*864e5);
+}
+function selected(){
+  const [prefix,swath,kind]=$('mission').value.split('|');
+  const src=TLE_RAW||$('tle').value;
+  const sats=parseTLE(src).filter(s=>s.name.toUpperCase().startsWith(prefix));
+  return {sats:sats.length?sats:parseTLE($('tle').value),swath:+swath,kind};
+}
+function showSats(){
+  const {sats}=selected();
+  if(!sats.length){ $('satlist').textContent='No matching satellites in the loaded elements.'; return; }
+  const now=Date.now();
+  $('satlist').innerHTML=sats.map(s=>{
+    const age=Math.round((now-epochOf(s.l1))/864e5);
+    return s.name+' — element age '+age+' d'+(age>21?' (stale)':'');
+  }).join('<br>');
+}
+$('mission').onchange=showSats;
+$('reload').onclick=()=>loadTLE();
+
+/* ---------------- pass search ---------------- */
+let rows=[], swathHalf=145;
+function run(){
+  if(typeof satellite==='undefined'){ $('status').textContent='satellite.js failed to load. Check the network.'; return; }
+  const lat=+$('lat').value, lon=+$('lon').value, alt=+$('alt').value/1000, tz=+$('tz').value;
+  const fine=Math.max(1,+$('step').value), minel=+$('minel').value;
+  const {sats,swath}=selected();
+  swathHalf=swath/2;
+  if(!sats.length){ $('status').textContent='No orbital elements available. Use the manual TLE box.'; return; }
+  const t0=new Date($('d0').value+'T00:00:00Z').getTime();
+  const t1=new Date($('d1').value+'T23:59:59Z').getTime();
+  if(!(t1>t0)){ $('status').textContent='End date must follow the start date.'; return; }
+  const obs={longitude:lon*D2R,latitude:lat*D2R,height:alt};
+  rows=[]; $('status').textContent='Propagating…';
+
+  setTimeout(()=>{
+    const started=performance.now();
+    for(const s of sats){
+      let rec; try{ rec=satellite.twoline2satrec(s.l1,s.l2); }catch(e){ continue; }
+      let cur=null, prevLat=null, t=t0;
+      while(t<=t1){
+        const d=new Date(t);
+        let pv; try{ pv=satellite.propagate(rec,d); }catch(e){ t+=60000; continue; }
+        if(!pv||!pv.position){ t+=60000; continue; }
+        const gm=satellite.gstime(d);
+        const look=satellite.ecfToLookAngles(obs,satellite.eciToEcf(pv.position,gm));
+        const el=look.elevation*R2D;
+        if(el<-25){ t+=120000; prevLat=null; continue; }   // coarse skip while far below horizon
+        const gd=satellite.eciToGeodetic(pv.position,gm);
+        const slat=gd.latitude*R2D, slon=satellite.degreesLong(gd.longitude);
+        const asc=prevLat===null?null:(slat>prevLat); prevLat=slat;
+        if(el>=minel){
+          if(!cur) cur={sat:s.name,l1:s.l1,best:-99,nad:1e9,track:[]};
+          cur.track.push([slat,slon]);
+          if(cur.nad>gc(lat,lon,slat,slon)){
+            cur.nad=gc(lat,lon,slat,slon); cur.nlat=slat; cur.nlon=slon;
+          }
+          if(el>cur.best){ cur.best=el; cur.time=d; cur.az=look.azimuth*R2D; cur.rng=look.rangeSat; cur.asc=asc; }
+        }else if(cur){ close(cur); cur=null; }
+        t+=fine*1000;
+      }
+      if(cur) close(cur);
+    }
+    function close(c){
+      const sg=sunGeom(c.time,lat,lon);
+      c.sunEl=sg.el; c.sunAz=sg.az; c.tst=sg.tst;
+      c.inSwath = swathHalf>0 ? c.nad<=swathHalf : true;
+      c.edge = swathHalf>0 && c.nad>0.85*swathHalf;
+      rows.push(c);
+    }
+    rows.sort((a,b)=>a.time-b.time);
+    render(tz);
+    $('status').textContent+=' ('+Math.round(performance.now()-started)+' ms)';
+  },20);
+}
+
+function render(tz){
+  const fS=$('fSwath').checked, fD=$('fDay').checked, fA=$('fDesc').checked;
+  const view=rows.filter(r=>(!fS||r.inSwath)&&(!fD||r.sunEl>0)&&(!fA||r.asc===false));
+  const th=['Satellite','Local','UTC','True solar','Node','Max elev','Azimuth','Nadir dist','Swath','Sun elev','Sun azim'];
+  let h='<thead><tr>'+th.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>';
+  view.forEach((r,i)=>{
+    h+='<tr data-i="'+i+'">'
+      +'<td>'+r.sat+'</td>'
+      +'<td><strong>'+fmt(r.time,tz)+'</strong></td>'
+      +'<td>'+fmt(r.time,0)+'</td>'
+      +'<td class="solar">'+hm(r.tst)+'</td>'
+      +'<td>'+(r.asc===null?'—':(r.asc?'Asc':'Desc'))+'</td>'
+      +'<td>'+r.best.toFixed(1)+'°</td>'
+      +'<td>'+(((r.az%360)+360)%360).toFixed(1)+'°</td>'
+      +'<td class="'+(r.edge?'edge':'')+'">'+r.nad.toFixed(1)+' km</td>'
+      +'<td class="'+(r.edge?'edge':'')+'">'+(r.inSwath?(r.edge?'edge':'inside'):'outside')+'</td>'
+      +'<td class="solar">'+r.sunEl.toFixed(1)+'°</td>'
+      +'<td class="solar">'+r.sunAz.toFixed(1)+'°</td></tr>';
+  });
+  $('out').innerHTML=h+'</tbody>';
+  $('status').textContent=view.length+' overpasses of '+rows.length+' found. Click a row to draw its ground track.';
+  $('out').querySelectorAll('tbody tr').forEach(tr=>{
+    tr.onclick=()=>{
+      $('out').querySelectorAll('tbody tr').forEach(x=>x.classList.remove('sel'));
+      tr.classList.add('sel'); draw(view[+tr.dataset.i]);
+    };
+  });
+  if(view.length) { /* nothing auto-selected: let the user choose */ }
+}
+
+function draw(r){
+  if(trackLine) map.removeLayer(trackLine);
+  if(nadirDot) map.removeLayer(nadirDot);
+  trackLine=L.polyline(r.track,{color:'#1f6f5c',weight:3,opacity:.85}).addTo(map);
+  nadirDot=L.circleMarker([r.nlat,r.nlon],{radius:6,color:'#c8641e',fillColor:'#c8641e',fillOpacity:.9}).addTo(map)
+    .bindPopup('Closest approach<br>'+r.nad.toFixed(1)+' km from site').openPopup();
+  map.fitBounds(trackLine.getBounds().extend(siteMarker.getLatLng()),{padding:[40,40]});
+}
+
+$('csv').onclick=()=>{
+  if(!rows.length) return;
+  const tz=+$('tz').value;
+  const head='satellite,local,utc,true_solar,node,max_elev_deg,azimuth_deg,nadir_dist_km,in_swath,sun_elev_deg,sun_zenith_deg,sun_azimuth_deg,range_km,tle_epoch';
+  const body=rows.map(r=>[r.sat,fmt(r.time,tz),fmt(r.time,0),hm(r.tst),
+    r.asc===null?'':(r.asc?'Asc':'Desc'),r.best.toFixed(2),(((r.az%360)+360)%360).toFixed(2),
+    r.nad.toFixed(2),r.inSwath?1:0,r.sunEl.toFixed(2),(90-r.sunEl).toFixed(2),r.sunAz.toFixed(2),
+    r.rng.toFixed(1),epochOf(r.l1).toISOString()].join(',')).join('\n');
+  const b=new Blob([head+'\n'+body],{type:'text/csv'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(b);
+  a.download='overpasses.csv'; a.click();
+};
+$('run').onclick=run;
+['fSwath','fDay','fDesc'].forEach(id=>$(id).onchange=()=>{ if(rows.length) render(+$('tz').value); });
+
+/* auto start */
+loadTLE().then(ok=>{ if(ok) run(); });
+</script>
+</body>
+</html>
